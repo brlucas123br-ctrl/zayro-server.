@@ -1,0 +1,56 @@
+
+const express = require("express");
+const crypto = require("crypto");
+const app = express();
+
+app.use(express.json());
+
+app.use((req, res, next) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Zayro-Token");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  if (req.method === "OPTIONS") return res.sendStatus(204);
+  next();
+});
+
+const TOKEN = process.env.ZAYRO_TOKEN;
+if (!TOKEN) throw new Error("Defina ZAYRO_TOKEN");
+
+let snapshot = { items: [], updatedAt: null };
+let queue = [];
+
+function auth(req, res, next) {
+  const t = req.get("X-Zayro-Token") || "";
+  if (t !== TOKEN) return res.sendStatus(401);
+  next();
+}
+
+app.get("/health", auth, (req, res) => res.json({ ok: true }));
+app.get("/snapshot", auth, (req, res) => res.json(snapshot));
+
+app.post("/snapshot", auth, (req, res) => {
+  snapshot = {
+    items: Array.isArray(req.body.items) ? req.body.items.slice(0, 500) : [],
+    updatedAt: new Date().toLocaleTimeString("pt-BR")
+  };
+  res.json({ ok: true });
+});
+
+app.post("/command", auth, (req, res) => {
+  if (req.body.type !== "CREATE_PART") return res.sendStatus(400);
+  if (queue.length >= 30) return res.sendStatus(429);
+  const id = crypto.randomUUID();
+  queue.push({
+    id,
+    type: "CREATE_PART",
+    name: String(req.body.name || "ZayroPart").slice(0, 40),
+    distance: Math.max(2, Math.min(30, Number(req.body.distance) || 6))
+  });
+  res.json({ ok: true, id });
+});
+
+app.get("/next", auth, (req, res) => {
+  res.json({ command: queue.shift() || null });
+});
+
+app.listen(process.env.PORT || 3000);
